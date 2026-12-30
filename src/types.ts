@@ -11,8 +11,6 @@ export interface AppSettings {
   segments_dir: string;
   replay_seconds: number;
   max_temp_replays: number;
-  enable_replay_buffer: boolean;
-  enable_timeline_recording: boolean;
   segment_seconds: number;
   retention_minutes: number;
   retention_max_gb: number;
@@ -21,6 +19,8 @@ export interface AppSettings {
   poll_interval_seconds: number;
   theme: ThemeMode;
   font_scale: FontScale;
+  shortcut_capture_recent: string;
+  shortcut_open_latest: string;
 }
 
 export interface ReplayEntry {
@@ -58,8 +58,6 @@ export interface AppStatus {
   obs_status: ObsConnectionStatus;
   recording_active: boolean | null;
   replay_buffer_active: boolean | null;
-  recording_started_by_app: boolean;
-  replay_buffer_started_by_app: boolean;
   latest_replay: ReplayEntry | null;
   replay_seconds: number;
   retention_locked: boolean;

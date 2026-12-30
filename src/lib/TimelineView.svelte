@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatBytes, formatDuration, formatShortTime } from "./format";
   import type { TimelineSegment, TimelineSnapshot } from "../types";
 
   interface Props {
@@ -47,27 +48,6 @@
 
   function closeMenu() {
     menuSegment = null;
-  }
-
-  function formatBytes(bytes: number) {
-    if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
-    if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-    if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
-    return `${bytes} B`;
-  }
-
-  function formatDuration(secs: number) {
-    const mins = Math.floor(secs / 60);
-    if (mins >= 60) {
-      return `${Math.floor(mins / 60)}h ${mins % 60}m`;
-    }
-    return `${mins} 分钟`;
-  }
-
-  function formatShortTime(iso: string) {
-    const date = new Date(iso);
-    if (Number.isNaN(date.valueOf())) return iso;
-    return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   }
 
   const limitSummary = $derived.by(() => {

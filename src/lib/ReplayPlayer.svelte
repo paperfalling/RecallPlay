@@ -1,5 +1,6 @@
 <script lang="ts">
   import { convertFileSrc } from "@tauri-apps/api/core";
+  import { formatPlayerTime } from "./format";
   import type { PlayerTarget, ReplayEntry, TimelineSegment } from "../types";
 
   interface Props {
@@ -65,11 +66,6 @@
     errorText = "";
     speed = "1";
   });
-
-  function formatTime(secs: number) {
-    const safe = Number.isFinite(secs) ? Math.max(0, Math.floor(secs)) : 0;
-    return `${String(Math.floor(safe / 60)).padStart(2, "0")}:${String(safe % 60).padStart(2, "0")}`;
-  }
 
   function seekBy(delta: number) {
     if (!videoEl) return;
@@ -217,7 +213,7 @@
               </svg>
             </button>
           {/if}
-          <span>{formatTime(currentTime)} / {formatTime(duration)}</span>
+          <span>{formatPlayerTime(currentTime)} / {formatPlayerTime(duration)}</span>
         </div>
 
         <label class="player-controls-group">

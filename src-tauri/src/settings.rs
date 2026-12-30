@@ -16,8 +16,6 @@ pub struct AppSettings {
     pub segments_dir: String,
     pub replay_seconds: u32,
     pub max_temp_replays: u32,
-    pub enable_replay_buffer: bool,
-    pub enable_timeline_recording: bool,
     pub segment_seconds: u32,
     pub retention_minutes: u32,
     pub retention_max_gb: f32,
@@ -26,6 +24,8 @@ pub struct AppSettings {
     pub poll_interval_seconds: u32,
     pub theme: String,
     pub font_scale: String,
+    pub shortcut_capture_recent: String,
+    pub shortcut_open_latest: String,
 }
 
 impl Default for AppSettings {
@@ -38,8 +38,6 @@ impl Default for AppSettings {
             segments_dir: default_subdir("Segments"),
             replay_seconds: 180,
             max_temp_replays: 5,
-            enable_replay_buffer: true,
-            enable_timeline_recording: false,
             segment_seconds: 180,
             retention_minutes: 60,
             retention_max_gb: 10.0,
@@ -48,6 +46,8 @@ impl Default for AppSettings {
             poll_interval_seconds: 2,
             theme: "light".into(),
             font_scale: "md".into(),
+            shortcut_capture_recent: String::new(),
+            shortcut_open_latest: String::new(),
         }
     }
 }

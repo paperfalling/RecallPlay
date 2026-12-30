@@ -50,6 +50,29 @@ pub fn build_snapshot(
     recording_active: bool,
 ) -> Result<TimelineSnapshot, String> {
     let raw = scan_segments(settings, recording_active)?;
+    Ok(snapshot_from_raw(settings, raw))
+}
+
+/// Scans segments once, optionally applies retention cleanup to sealed segments,
+/// and returns the resulting snapshot without scanning the directory twice.
+pub fn refresh_with_retention(
+    settings: &AppSettings,
+    recording_active: bool,
+) -> Result<(TimelineSnapshot, usize), String> {
+    let root = settings.segments_path()?;
+    if !root.is_dir() {
+        return Ok((snapshot_from_raw(settings, Vec::new()), 0));
+    }
+    let mut raw = scan_segments(settings, recording_active)?;
+    let deleted = if settings.retention_locked {
+        0
+    } else {
+        prune_raw(&root, settings, &mut raw)?
+    };
+    Ok((snapshot_from_raw(settings, raw), deleted))
+}
+
+fn snapshot_from_raw(settings: &AppSettings, raw: Vec<RawSegment>) -> TimelineSnapshot {
     let total_bytes = raw.iter().map(|item| item.size_bytes).sum();
     let sealed_count = raw.iter().filter(|item| !item.in_progress).count();
     let segment_count = raw.len();
@@ -76,7 +99,7 @@ pub fn build_snapshot(
         })
         .collect();
 
-    Ok(TimelineSnapshot {
+    TimelineSnapshot {
         segments,
         total_bytes,
         total_duration_estimate_secs,
@@ -86,21 +109,28 @@ pub fn build_snapshot(
         retention_minutes: settings.retention_minutes,
         retention_max_gb: settings.retention_max_gb,
         retention_max_segments: settings.retention_max_segments,
-    })
+    }
 }
 
 pub fn enforce_retention(settings: &AppSettings, recording_active: bool) -> Result<usize, String> {
     if settings.retention_locked {
         return Ok(0);
     }
-
     let root = settings.segments_path()?;
     if !root.is_dir() {
         return Ok(0);
     }
+    let mut raw = scan_segments(settings, recording_active)?;
+    prune_raw(&root, settings, &mut raw)
+}
+
+fn prune_raw(
+    root: &Path,
+    settings: &AppSettings,
+    raw: &mut Vec<RawSegment>,
+) -> Result<usize, String> {
     let canonical_root =
-        fs::canonicalize(&root).map_err(|error| format!("无法访问分片录像目录：{error}"))?;
-    let raw = scan_segments(settings, recording_active)?;
+        fs::canonicalize(root).map_err(|error| format!("无法访问分片录像目录：{error}"))?;
     let now = SystemTime::now();
     let max_bytes = if settings.retention_max_gb > 0.0 {
         Some((settings.retention_max_gb as f64 * 1024.0 * 1024.0 * 1024.0) as u64)
@@ -118,15 +148,20 @@ pub fn enforce_retention(settings: &AppSettings, recording_active: bool) -> Resu
         None
     };
 
-    let mut sealed: Vec<RawSegment> = raw.into_iter().filter(|item| !item.in_progress).collect();
-    let mut total_bytes: u64 = sealed.iter().map(|item| item.size_bytes).sum();
-    let mut deleted = 0usize;
+    let mut sealed_indices: Vec<usize> = raw
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| !item.in_progress)
+        .map(|(index, _)| index)
+        .collect();
+    let mut total_bytes: u64 = sealed_indices.iter().map(|&idx| raw[idx].size_bytes).sum();
+    let mut removed_paths = Vec::new();
 
-    while let Some(oldest) = sealed.first() {
-        let too_many = max_segments.is_some_and(|limit| sealed.len() > limit);
+    while let Some(&oldest_idx) = sealed_indices.first() {
+        let too_many = max_segments.is_some_and(|limit| sealed_indices.len() > limit);
         let too_big = max_bytes.is_some_and(|limit| total_bytes > limit);
         let too_old = max_age.is_some_and(|limit| {
-            now.duration_since(oldest.modified)
+            now.duration_since(raw[oldest_idx].modified)
                 .is_ok_and(|age| age > limit)
         });
 
@@ -134,7 +169,8 @@ pub fn enforce_retention(settings: &AppSettings, recording_active: bool) -> Resu
             break;
         }
 
-        let candidate = sealed.remove(0);
+        let idx = sealed_indices.remove(0);
+        let candidate = &raw[idx];
         let Ok(canonical) = fs::canonicalize(&candidate.path) else {
             continue;
         };
@@ -143,10 +179,14 @@ pub fn enforce_retention(settings: &AppSettings, recording_active: bool) -> Resu
         }
         if fs::remove_file(&canonical).is_ok() {
             total_bytes = total_bytes.saturating_sub(candidate.size_bytes);
-            deleted += 1;
+            removed_paths.push(candidate.path.clone());
         }
     }
 
+    let deleted = removed_paths.len();
+    if deleted > 0 {
+        raw.retain(|item| !removed_paths.contains(&item.path));
+    }
     Ok(deleted)
 }
 
@@ -360,6 +400,20 @@ mod tests {
         let snapshot = build_snapshot(&settings, true).unwrap();
         assert_eq!(snapshot.segment_count, 2);
         assert!(snapshot.segments.last().unwrap().in_progress);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn delete_segment_refuses_in_progress_file() {
+        let root = temp_root("in-progress-delete");
+        let file = write_segment(&root, "live.mp4", 100);
+        let settings = AppSettings {
+            segments_dir: root.to_string_lossy().into_owned(),
+            ..AppSettings::default()
+        };
+        let err = delete_segment(&settings, &file.to_string_lossy(), true).unwrap_err();
+        assert!(err.contains("写入中"));
+        assert!(file.exists());
         let _ = fs::remove_dir_all(root);
     }
 }

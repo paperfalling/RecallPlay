@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatBytes, formatDateTime } from "./format";
   import type { ReplayEntry } from "../types";
 
   interface Props {
@@ -15,17 +16,6 @@
 
   const savedReplays = $derived(replays.filter((item) => item.saved));
   const tempReplays = $derived(replays.filter((item) => !item.saved));
-
-  function formatBytes(bytes: number) {
-    if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-    if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
-    return `${bytes} B`;
-  }
-
-  function formatTime(iso: string) {
-    const date = new Date(iso);
-    return Number.isNaN(date.valueOf()) ? iso : date.toLocaleString();
-  }
 </script>
 
 <div class="page-header">
@@ -56,7 +46,7 @@
         <article class="replay-row">
           <div class="replay-row-info">
             <strong>{entry.name}</strong>
-            <span>{formatTime(entry.created_at)} · {formatBytes(entry.size_bytes)}</span>
+            <span>{formatDateTime(entry.created_at)} · {formatBytes(entry.size_bytes)}</span>
           </div>
           <div class="replay-row-actions">
             <button onclick={() => onPlay(entry)}>播放</button>
@@ -89,7 +79,7 @@
         <article class="replay-row">
           <div class="replay-row-info">
             <strong>{entry.name}</strong>
-            <span>{formatTime(entry.created_at)} · {formatBytes(entry.size_bytes)}</span>
+            <span>{formatDateTime(entry.created_at)} · {formatBytes(entry.size_bytes)}</span>
           </div>
           <div class="replay-row-actions">
             <button onclick={() => onPlay(entry)}>播放</button>

@@ -10,15 +10,16 @@ use replay::ReplayEntry;
 use serde::Serialize;
 use serde_json::json;
 use settings::AppSettings;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_global_shortcut::{
+    Builder as GlobalShortcutBuilder, GlobalShortcutExt, ShortcutState,
+};
 use timeline::TimelineSnapshot;
 
 struct RuntimeState {
     obs_status: ObsConnectionStatus,
     recording_active: Option<bool>,
     replay_buffer_active: Option<bool>,
-    recording_started_by_app: bool,
-    replay_buffer_started_by_app: bool,
     settings: AppSettings,
     latest_replay: Option<ReplayEntry>,
 }
@@ -29,8 +30,6 @@ impl Default for RuntimeState {
             obs_status: ObsConnectionStatus::Disconnected,
             recording_active: None,
             replay_buffer_active: None,
-            recording_started_by_app: false,
-            replay_buffer_started_by_app: false,
             settings: AppSettings::default(),
             latest_replay: None,
         }
@@ -56,8 +55,6 @@ struct AppStatus {
     obs_status: ObsConnectionStatus,
     recording_active: Option<bool>,
     replay_buffer_active: Option<bool>,
-    recording_started_by_app: bool,
-    replay_buffer_started_by_app: bool,
     latest_replay: Option<ReplayEntry>,
     replay_seconds: u32,
     retention_locked: bool,
@@ -106,8 +103,6 @@ fn get_app_status(ctx: State<'_, AppContext>) -> Result<AppStatus, String> {
         obs_status: state.obs_status,
         recording_active: state.recording_active,
         replay_buffer_active: state.replay_buffer_active,
-        recording_started_by_app: state.recording_started_by_app,
-        replay_buffer_started_by_app: state.replay_buffer_started_by_app,
         latest_replay: state.latest_replay.clone(),
         replay_seconds: state.settings.replay_seconds,
         retention_locked: state.settings.retention_locked,
@@ -134,28 +129,41 @@ fn save_settings(
     settings.normalize_dirs()?;
     settings.validate()?;
 
-    let reconnect_needed = {
+    settings.shortcut_capture_recent = settings.shortcut_capture_recent.trim().to_owned();
+    settings.shortcut_open_latest = settings.shortcut_open_latest.trim().to_owned();
+    if !settings.shortcut_capture_recent.is_empty()
+        && settings
+            .shortcut_capture_recent
+            .eq_ignore_ascii_case(&settings.shortcut_open_latest)
+    {
+        return Err("两个快捷键不能相同。".into());
+    }
+
+    let (reconnect_needed, shortcuts_changed) = {
         let mut state = ctx.state.lock().map_err(|error| error.to_string())?;
-        let changed = state.settings.obs_host != settings.obs_host
+        let obs_changed = state.settings.obs_host != settings.obs_host
             || state.settings.obs_port != settings.obs_port
             || state.settings.obs_password != settings.obs_password;
+        let sc_changed = state.settings.shortcut_capture_recent != settings.shortcut_capture_recent
+            || state.settings.shortcut_open_latest != settings.shortcut_open_latest;
         settings::save(&app, &settings)?;
         state.settings = settings.clone();
         state.latest_replay = replay::latest_replay(&settings).unwrap_or(None);
-        if changed {
+        if obs_changed {
             state.obs_status = ObsConnectionStatus::Disconnected;
             state.recording_active = None;
             state.replay_buffer_active = None;
-            state.recording_started_by_app = false;
-            state.replay_buffer_started_by_app = false;
         }
-        changed
+        (obs_changed, sc_changed)
     };
 
     if reconnect_needed {
         if let Ok(mut client) = ctx.obs_client.lock() {
             *client = None;
         }
+    }
+    if shortcuts_changed {
+        apply_shortcuts(&app, &settings)?;
     }
 
     Ok(SaveSettingsResult {
@@ -222,7 +230,6 @@ fn toggle_replay_buffer(ctx: State<'_, AppContext>) -> Result<CommandResult, Str
         }
         let mut state = ctx.state.lock().map_err(|error| error.to_string())?;
         state.replay_buffer_active = Some(false);
-        state.replay_buffer_started_by_app = false;
         Ok(success("已停止回放缓存。"))
     } else {
         let result = with_obs(ctx.inner(), false, |obs| {
@@ -232,7 +239,6 @@ fn toggle_replay_buffer(ctx: State<'_, AppContext>) -> Result<CommandResult, Str
         match result {
             Ok(_) => {
                 state.replay_buffer_active = Some(true);
-                state.replay_buffer_started_by_app = true;
                 Ok(success("已启动回放缓存。"))
             }
             Err(error) if is_already_active_error(&error) => {
@@ -241,7 +247,6 @@ fn toggle_replay_buffer(ctx: State<'_, AppContext>) -> Result<CommandResult, Str
             }
             Err(error) => {
                 state.replay_buffer_active = Some(false);
-                state.replay_buffer_started_by_app = false;
                 Err(error)
             }
         }
@@ -264,7 +269,6 @@ fn toggle_timeline_recording(ctx: State<'_, AppContext>) -> Result<CommandResult
         }
         let mut state = ctx.state.lock().map_err(|error| error.to_string())?;
         state.recording_active = Some(false);
-        state.recording_started_by_app = false;
         Ok(success("已停止分片录制。"))
     } else {
         let result = with_obs(ctx.inner(), false, |obs| {
@@ -274,7 +278,6 @@ fn toggle_timeline_recording(ctx: State<'_, AppContext>) -> Result<CommandResult
         match result {
             Ok(_) => {
                 state.recording_active = Some(true);
-                state.recording_started_by_app = true;
                 Ok(success("已启动分片录制。"))
             }
             Err(error) if is_already_active_error(&error) => {
@@ -283,7 +286,6 @@ fn toggle_timeline_recording(ctx: State<'_, AppContext>) -> Result<CommandResult
             }
             Err(error) => {
                 state.recording_active = Some(false);
-                state.recording_started_by_app = false;
                 Err(error)
             }
         }
@@ -431,10 +433,8 @@ fn get_timeline(ctx: State<'_, AppContext>) -> Result<TimelineSnapshot, String> 
         let state = ctx.state.lock().map_err(|error| error.to_string())?;
         (state.settings.clone(), state.recording_active.unwrap_or(false))
     };
-    if !settings.retention_locked {
-        let _ = timeline::enforce_retention(&settings, recording_active);
-    }
-    timeline::build_snapshot(&settings, recording_active)
+    let (snapshot, _) = timeline::refresh_with_retention(&settings, recording_active)?;
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -571,12 +571,6 @@ fn refresh_obs_output_status(ctx: &AppContext) -> Result<(), String> {
     state.obs_status = ObsConnectionStatus::Connected;
     state.recording_active = recording_active;
     state.replay_buffer_active = replay_buffer_active;
-    if recording_active == Some(false) {
-        state.recording_started_by_app = false;
-    }
-    if replay_buffer_active == Some(false) {
-        state.replay_buffer_started_by_app = false;
-    }
     Ok(())
 }
 
@@ -585,8 +579,6 @@ fn mark_obs_error(ctx: &AppContext) -> Result<(), String> {
     state.obs_status = ObsConnectionStatus::Error;
     state.recording_active = None;
     state.replay_buffer_active = None;
-    state.recording_started_by_app = false;
-    state.replay_buffer_started_by_app = false;
     Ok(())
 }
 
@@ -679,9 +671,65 @@ fn success(message: &str) -> CommandResult {
     }
 }
 
+fn apply_shortcuts(app: &AppHandle, settings: &AppSettings) -> Result<(), String> {
+    let manager = app.global_shortcut();
+    let _ = manager.unregister_all();
+    let mut failed = Vec::new();
+    for shortcut in [
+        settings.shortcut_capture_recent.trim(),
+        settings.shortcut_open_latest.trim(),
+    ] {
+        if shortcut.is_empty() {
+            continue;
+        }
+        if let Err(error) = manager.register(shortcut) {
+            failed.push(format!("{shortcut}（{error}）"));
+        }
+    }
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("部分快捷键注册失败，可能已被其他软件占用：{}", failed.join("，")))
+    }
+}
+
 pub fn run() {
+    let shortcut_plugin = GlobalShortcutBuilder::new()
+        .with_handler(|app, shortcut, event| {
+            if event.state != ShortcutState::Pressed {
+                return;
+            }
+            let pressed = shortcut.to_string();
+            let action = {
+                let ctx = app.state::<AppContext>();
+                let Ok(state) = ctx.state.lock() else {
+                    return;
+                };
+                if !state.settings.shortcut_capture_recent.is_empty()
+                    && pressed.eq_ignore_ascii_case(&state.settings.shortcut_capture_recent)
+                {
+                    Some("capture-recent")
+                } else if !state.settings.shortcut_open_latest.is_empty()
+                    && pressed.eq_ignore_ascii_case(&state.settings.shortcut_open_latest)
+                {
+                    Some("open-latest")
+                } else {
+                    None
+                }
+            };
+            if let Some(action) = action {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+                let _ = app.emit("recallplay-shortcut", action);
+            }
+        })
+        .build();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(shortcut_plugin)
         .manage(AppContext::default())
         .setup(|app| {
             let settings = settings::load(app.handle()).unwrap_or_else(|error| {
@@ -691,8 +739,12 @@ pub fn run() {
             let latest = replay::latest_replay(&settings).unwrap_or(None);
             let ctx = app.state::<AppContext>();
             let mut state = ctx.state.lock().expect("RecallPlay state poisoned");
-            state.settings = settings;
+            state.settings = settings.clone();
             state.latest_replay = latest;
+            drop(state);
+            if let Err(error) = apply_shortcuts(app.handle(), &settings) {
+                eprintln!("{error}");
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

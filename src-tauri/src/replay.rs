@@ -456,4 +456,25 @@ mod tests {
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(outside_dir);
     }
+
+    #[test]
+    fn delete_all_temp_preserves_saved_replays() {
+        let root = temp_root("scope");
+        let temp_dir = root.join("temp");
+        let saved_dir = root.join("saved");
+        fs::create_dir_all(&temp_dir).unwrap();
+        fs::create_dir_all(&saved_dir).unwrap();
+        fs::write(temp_dir.join("t1.mp4"), b"video").unwrap();
+        let saved_file = saved_dir.join("s1.mp4");
+        fs::write(&saved_file, b"video").unwrap();
+
+        let settings = AppSettings {
+            replay_dir: root.to_string_lossy().into_owned(),
+            ..AppSettings::default()
+        };
+        let deleted = delete_all_replays(&settings, "temp").unwrap();
+        assert_eq!(deleted, 1);
+        assert!(saved_file.exists());
+        let _ = fs::remove_dir_all(root);
+    }
 }

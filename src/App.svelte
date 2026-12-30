@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { listen } from "@tauri-apps/api/event";
+  import { formatClockTime } from "./lib/format";
   import {
     captureRecentReplay,
     connectObs,
@@ -52,8 +54,6 @@
     obs_status: "disconnected",
     recording_active: null,
     replay_buffer_active: null,
-    recording_started_by_app: false,
-    replay_buffer_started_by_app: false,
     latest_replay: null,
     replay_seconds: 180,
     retention_locked: false,
@@ -67,8 +67,6 @@
     segments_dir: "",
     replay_seconds: 180,
     max_temp_replays: 5,
-    enable_replay_buffer: true,
-    enable_timeline_recording: false,
     segment_seconds: 180,
     retention_minutes: 60,
     retention_max_gb: 10,
@@ -77,6 +75,8 @@
     poll_interval_seconds: 2,
     theme: "light",
     font_scale: "md",
+    shortcut_capture_recent: "",
+    shortcut_open_latest: "",
   });
 
   let replays = $state<ReplayEntry[]>([]);
@@ -303,17 +303,11 @@
     }
   }
 
-  function formatTime(iso: string) {
-    const date = new Date(iso);
-    return Number.isNaN(date.valueOf()) ? iso : date.toLocaleTimeString();
-  }
-
   $effect(() => {
     const seconds = Math.max(1, Math.min(60, Number(settings.poll_interval_seconds) || 2));
     const poll = window.setInterval(() => {
       void refreshStatus().catch(() => {});
       void refreshTimeline().catch(() => {});
-      void refreshReplays().catch(() => {});
     }, seconds * 1000);
     return () => {
       window.clearInterval(poll);
@@ -327,6 +321,17 @@
       }
     };
     window.addEventListener("keydown", onKeyDown);
+
+    let unlistenShortcut: (() => void) | undefined;
+    listen<string>("recallplay-shortcut", (event) => {
+      if (event.payload === "capture-recent") {
+        if (!busy) void handleCaptureRecent();
+      } else if (event.payload === "open-latest") {
+        handleOpenLatestReplay();
+      }
+    }).then((dispose) => {
+      unlistenShortcut = dispose;
+    });
 
     void (async () => {
       try {
@@ -348,6 +353,7 @@
 
     return () => {
       window.removeEventListener("keydown", onKeyDown);
+      unlistenShortcut?.();
     };
   });
 </script>
@@ -402,7 +408,7 @@
             <h2>看最近 {replayMinutesLabel}</h2>
             {#if status.latest_replay}
               <p class="hero-meta">
-                上次导出：{formatTime(status.latest_replay.created_at)}（{status.latest_replay.saved ? "已保留" : "临时"}）
+                上次导出：{formatClockTime(status.latest_replay.created_at)}（{status.latest_replay.saved ? "已保留" : "临时"}）
               </p>
             {/if}
           </div>

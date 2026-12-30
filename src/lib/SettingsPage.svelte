@@ -32,8 +32,6 @@
     segments_dir: "",
     replay_seconds: 180,
     max_temp_replays: 5,
-    enable_replay_buffer: true,
-    enable_timeline_recording: false,
     segment_seconds: 180,
     retention_minutes: 60,
     retention_max_gb: 10,
@@ -42,11 +40,59 @@
     poll_interval_seconds: 2,
     theme: "light",
     font_scale: "md",
+    shortcut_capture_recent: "",
+    shortcut_open_latest: "",
   });
 
   let saveState = $state<"idle" | "saving" | "saved">("idle");
+  let recordingShortcut = $state<"shortcut_capture_recent" | "shortcut_open_latest" | null>(null);
   let lastSavedJson = "";
   let saveTimer: number | undefined;
+
+  function formatShortcutFromEvent(event: KeyboardEvent): string | null {
+    if (["Control", "Shift", "Alt", "Meta"].includes(event.key)) return null;
+    const parts: string[] = [];
+    if (event.ctrlKey) parts.push("Ctrl");
+    if (event.altKey) parts.push("Alt");
+    if (event.shiftKey) parts.push("Shift");
+    const key =
+      event.key.length === 1
+        ? event.key.toUpperCase()
+        : /^F\d{1,2}$/i.test(event.key)
+          ? event.key.toUpperCase()
+          : event.key;
+    parts.push(key);
+    return parts.join("+");
+  }
+
+  function handleShortcutKeydown(
+    event: KeyboardEvent,
+    field: "shortcut_capture_recent" | "shortcut_open_latest"
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "Escape") {
+      recordingShortcut = null;
+      return;
+    }
+    if (event.key === "Backspace" || event.key === "Delete") {
+      draft = { ...draft, [field]: "" };
+      recordingShortcut = null;
+      scheduleSave(true);
+      return;
+    }
+    const combo = formatShortcutFromEvent(event);
+    if (!combo) return;
+    draft = { ...draft, [field]: combo };
+    recordingShortcut = null;
+    scheduleSave(true);
+  }
+
+  function clearShortcut(field: "shortcut_capture_recent" | "shortcut_open_latest") {
+    draft = { ...draft, [field]: "" };
+    if (recordingShortcut === field) recordingShortcut = null;
+    scheduleSave(true);
+  }
 
   $effect(() => {
     const incoming = JSON.stringify(settings);
@@ -303,5 +349,61 @@
         />
       </div>
     </div>
+  </section>
+
+  <section class="card settings-card full">
+    <h2>全局快捷键（默认留空，不占用按键）</h2>
+    <div class="field-row">
+      <div class="field">
+        <label for="sc-capture">立即回看最近画面</label>
+        <div class="input-with-btn">
+          <input
+            id="sc-capture"
+            readonly
+            value={recordingShortcut === "shortcut_capture_recent"
+              ? "请按下快捷键…"
+              : draft.shortcut_capture_recent || "未绑定"}
+            onfocus={() => (recordingShortcut = "shortcut_capture_recent")}
+            onblur={() => {
+              if (recordingShortcut === "shortcut_capture_recent") recordingShortcut = null;
+            }}
+            onkeydown={(e) => handleShortcutKeydown(e, "shortcut_capture_recent")}
+          />
+          <button
+            disabled={busy || !draft.shortcut_capture_recent}
+            onclick={() => clearShortcut("shortcut_capture_recent")}
+          >
+            清除
+          </button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="sc-latest">打开上次导出的回放</label>
+        <div class="input-with-btn">
+          <input
+            id="sc-latest"
+            readonly
+            value={recordingShortcut === "shortcut_open_latest"
+              ? "请按下快捷键…"
+              : draft.shortcut_open_latest || "未绑定"}
+            onfocus={() => (recordingShortcut = "shortcut_open_latest")}
+            onblur={() => {
+              if (recordingShortcut === "shortcut_open_latest") recordingShortcut = null;
+            }}
+            onkeydown={(e) => handleShortcutKeydown(e, "shortcut_open_latest")}
+          />
+          <button
+            disabled={busy || !draft.shortcut_open_latest}
+            onclick={() => clearShortcut("shortcut_open_latest")}
+          >
+            清除
+          </button>
+        </div>
+      </div>
+    </div>
+    <p class="hint-text">
+      点击输入框后直接按下目标按键或组合键（例如 <code>F8</code> 或 <code>Ctrl+Alt+R</code>）；按 <code>Esc</code> 取消，按 <code>Backspace</code> 清除。
+    </p>
   </section>
 </div>
