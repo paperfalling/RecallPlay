@@ -26,6 +26,11 @@ pub struct AppSettings {
     pub font_scale: String,
     pub shortcut_capture_recent: String,
     pub shortcut_open_latest: String,
+    pub obs_exe_path: String,
+    pub auto_launch_obs: bool,
+    pub minimize_obs_to_tray: bool,
+    pub auto_start_replay_buffer: bool,
+    pub auto_start_recording: bool,
 }
 
 impl Default for AppSettings {
@@ -48,6 +53,11 @@ impl Default for AppSettings {
             font_scale: "md".into(),
             shortcut_capture_recent: String::new(),
             shortcut_open_latest: String::new(),
+            obs_exe_path: String::new(),
+            auto_launch_obs: false,
+            minimize_obs_to_tray: true,
+            auto_start_replay_buffer: true,
+            auto_start_recording: false,
         }
     }
 }

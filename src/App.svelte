@@ -9,10 +9,12 @@
     deleteAllSegments,
     deleteReplay,
     deleteSegment,
+    detectObsPath,
     getAppStatus,
     getObsRecordDirectory,
     getTimeline,
     keepReplay,
+    launchObs,
     listReplays,
     loadSettings,
     openReplayDir,
@@ -77,6 +79,11 @@
     font_scale: "md",
     shortcut_capture_recent: "",
     shortcut_open_latest: "",
+    obs_exe_path: "",
+    auto_launch_obs: false,
+    minimize_obs_to_tray: true,
+    auto_start_replay_buffer: true,
+    auto_start_recording: false,
   });
 
   let replays = $state<ReplayEntry[]>([]);
@@ -303,6 +310,21 @@
     }
   }
 
+  async function handleDetectObsPath(): Promise<string | null> {
+    try {
+      const path = await detectObsPath();
+      setFeedback("已找到 OBS 程序路径。");
+      return path;
+    } catch (error) {
+      setFeedback(errorMessage(error), true);
+      return null;
+    }
+  }
+
+  async function handleLaunchObs() {
+    await runAction(launchObs, (res) => setFeedback(res.message));
+  }
+
   $effect(() => {
     const seconds = Math.max(1, Math.min(60, Number(settings.poll_interval_seconds) || 2));
     const poll = window.setInterval(() => {
@@ -346,6 +368,9 @@
           fontScale = settings.font_scale;
         }
         await Promise.all([refreshStatus(), refreshReplays(), refreshTimeline()]);
+        if (settings.auto_launch_obs && status.obs_status !== "connected") {
+          void handleLaunchObs();
+        }
       } catch (error) {
         setFeedback(errorMessage(error), true);
       }
@@ -377,6 +402,9 @@
         <div class="page-header home-header">
           <h1>回看工作台</h1>
           <div class="control-row home-quick-controls">
+            {#if status.obs_status !== "connected"}
+              <button disabled={busy} onclick={handleLaunchObs}>启动 OBS</button>
+            {/if}
             <button
               class={status.obs_status === "connected" ? "" : "primary"}
               disabled={busy}
@@ -453,6 +481,8 @@
           {busy}
           onSave={handleSaveSettings}
           onReadObsDir={handleReadObsDir}
+          onDetectObsPath={handleDetectObsPath}
+          onLaunchObs={handleLaunchObs}
           onToggleTheme={handleToggleTheme}
           onChangeFontScale={handleChangeFontScale}
         />

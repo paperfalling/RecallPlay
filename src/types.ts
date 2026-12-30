@@ -21,6 +21,11 @@ export interface AppSettings {
   font_scale: FontScale;
   shortcut_capture_recent: string;
   shortcut_open_latest: string;
+  obs_exe_path: string;
+  auto_launch_obs: boolean;
+  minimize_obs_to_tray: boolean;
+  auto_start_replay_buffer: boolean;
+  auto_start_recording: boolean;
 }
 
 export interface ReplayEntry {

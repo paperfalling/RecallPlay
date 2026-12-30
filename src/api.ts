@@ -35,6 +35,14 @@ export function getObsRecordDirectory(): Promise<string> {
   return invoke("get_obs_record_directory");
 }
 
+export function detectObsPath(): Promise<string> {
+  return invoke("detect_obs_path");
+}
+
+export function launchObs(): Promise<CommandResult> {
+  return invoke("launch_obs");
+}
+
 export function toggleReplayBuffer(): Promise<CommandResult> {
   return invoke("toggle_replay_buffer");
 }

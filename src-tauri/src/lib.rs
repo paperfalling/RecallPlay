@@ -3,7 +3,7 @@ mod replay;
 mod settings;
 mod timeline;
 
-use std::{fs, path::PathBuf, process::Command, sync::Mutex};
+use std::{fs, path::PathBuf, process::Command, sync::Mutex, thread, time::Duration};
 
 use obs::{ObsClient, ObsConnectionStatus, ObsError};
 use replay::ReplayEntry;
@@ -210,6 +210,130 @@ fn connect_obs(ctx: State<'_, AppContext>) -> Result<CommandResult, String> {
 #[tauri::command]
 fn get_obs_record_directory(ctx: State<'_, AppContext>) -> Result<String, String> {
     with_obs(ctx.inner(), true, |obs| obs.get_record_directory())
+}
+
+#[tauri::command]
+fn detect_obs_path(ctx: State<'_, AppContext>) -> Result<String, String> {
+    let configured = ctx
+        .state
+        .lock()
+        .map_err(|error| error.to_string())?
+        .settings
+        .obs_exe_path
+        .clone();
+    find_obs_executable(&configured)
+        .map(|path| path.to_string_lossy().into_owned())
+        .ok_or_else(|| "未自动找到 obs64.exe，请手动选择 OBS 程序路径。".into())
+}
+
+#[tauri::command]
+fn launch_obs(ctx: State<'_, AppContext>) -> Result<CommandResult, String> {
+    let settings = ctx
+        .state
+        .lock()
+        .map_err(|error| error.to_string())?
+        .settings
+        .clone();
+
+    if is_obs_process_running() {
+        let version = with_obs(ctx.inner(), true, |obs| obs.request("GetVersion", json!({})))?;
+        let _ = refresh_obs_output_status(ctx.inner());
+        let obs_version = version["obsVersion"].as_str().unwrap_or("未知版本");
+        return Ok(success(&format!("OBS 已在运行，已连接 {obs_version}。")));
+    }
+
+    let exe = find_obs_executable(&settings.obs_exe_path)
+        .ok_or_else(|| "未找到 obs64.exe，请在「设置与 OBS」中选择 OBS 程序路径。".to_string())?;
+    let work_dir = exe
+        .parent()
+        .ok_or_else(|| "无法确定 OBS 所在目录。".to_string())?;
+
+    let mut command = Command::new(&exe);
+    command.current_dir(work_dir);
+    if settings.minimize_obs_to_tray {
+        command.arg("--minimize-to-tray");
+    }
+    if settings.auto_start_replay_buffer {
+        command.arg("--startreplaybuffer");
+    }
+    if settings.auto_start_recording {
+        command.arg("--startrecording");
+    }
+    command
+        .spawn()
+        .map_err(|error| format!("启动 OBS 失败：{error}"))?;
+
+    for _ in 0..12 {
+        thread::sleep(Duration::from_secs(1));
+        if with_obs(ctx.inner(), true, |obs| obs.request("GetVersion", json!({}))).is_ok() {
+            let _ = refresh_obs_output_status(ctx.inner());
+            return Ok(success("OBS 已启动并连接。"));
+        }
+    }
+
+    Ok(success("OBS 已在后台启动，请稍候片刻后点击“连接 OBS”。"))
+}
+
+fn find_obs_executable(configured: &str) -> Option<PathBuf> {
+    let trimmed = configured.trim();
+    if !trimmed.is_empty() {
+        let candidate = PathBuf::from(trimmed);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        const CANDIDATES: [&str; 6] = [
+            r"C:\Program Files\obs-studio\bin\64bit\obs64.exe",
+            r"D:\Program Files\obs-studio\bin\64bit\obs64.exe",
+            r"C:\Program Files (x86)\obs-studio\bin\64bit\obs64.exe",
+            r"D:\Program Files (x86)\obs-studio\bin\64bit\obs64.exe",
+            r"D:\app\obs-studio\bin\64bit\obs64.exe",
+            r"D:\OBS\obs-studio\bin\64bit\obs64.exe",
+        ];
+        for path in CANDIDATES {
+            let candidate = PathBuf::from(path);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        use std::os::windows::process::CommandExt;
+        if let Ok(output) = Command::new("where")
+            .arg("obs64.exe")
+            .creation_flags(0x0800_0000)
+            .output()
+        {
+            if output.status.success() {
+                if let Some(first) = String::from_utf8_lossy(&output.stdout).lines().next() {
+                    let candidate = PathBuf::from(first.trim());
+                    if candidate.is_file() {
+                        return Some(candidate);
+                    }
+                }
+            }
+        }
+    }
+
+    None
+}
+
+fn is_obs_process_running() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        if let Ok(output) = Command::new("tasklist")
+            .args(["/FI", "IMAGENAME eq obs64.exe", "/NH"])
+            .creation_flags(0x0800_0000)
+            .output()
+        {
+            return String::from_utf8_lossy(&output.stdout)
+                .to_ascii_lowercase()
+                .contains("obs64.exe");
+        }
+    }
+    false
 }
 
 #[tauri::command]
@@ -754,6 +878,8 @@ pub fn run() {
             set_retention_locked,
             connect_obs,
             get_obs_record_directory,
+            detect_obs_path,
+            launch_obs,
             toggle_replay_buffer,
             toggle_timeline_recording,
             split_record_file,
