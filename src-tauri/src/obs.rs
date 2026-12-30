@@ -8,7 +8,7 @@ use tungstenite::{connect, stream::MaybeTlsStream, Message, WebSocket};
 
 use crate::settings::AppSettings;
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ObsConnectionStatus {
     Disconnected,
@@ -44,16 +44,17 @@ pub struct ObsClient {
     next_request_id: u64,
 }
 
-const READ_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(3);
+const EVENT_READ_TIMEOUT: Duration = Duration::from_secs(15);
 
 impl ObsClient {
     pub fn connect(settings: &AppSettings) -> Result<Self, ObsError> {
         let endpoint = format!("ws://{}:{}", settings.obs_host, settings.obs_port);
         let (mut socket, _) = connect(endpoint.as_str()).map_err(|error| {
-            ObsError::Transport(format!("无法连接 OBS WebSocket（{endpoint}）。{error}"))
+            ObsError::Transport(format!("无法连接 OBS WebSocket（{endpoint}）：{error}"))
         })?;
 
-        set_read_timeout(&mut socket)?;
+        set_read_timeout(&mut socket, DEFAULT_READ_TIMEOUT)?;
         let hello = read_json(&mut socket)?;
         if hello["op"].as_u64() != Some(0) {
             return Err(ObsError::Protocol("OBS 返回了无效的握手消息。".into()));
@@ -89,6 +90,7 @@ impl ObsClient {
     }
 
     pub fn request(&mut self, request_type: &str, request_data: Value) -> Result<Value, ObsError> {
+        set_read_timeout(&mut self.socket, DEFAULT_READ_TIMEOUT)?;
         let request_id = self.send_request(request_type, request_data)?;
 
         loop {
@@ -114,31 +116,56 @@ impl ObsClient {
         request_data: Value,
         event_type: &str,
     ) -> Result<Value, ObsError> {
+        set_read_timeout(&mut self.socket, EVENT_READ_TIMEOUT)?;
         let request_id = self.send_request(request_type, request_data)?;
         let mut request_succeeded = false;
         let mut event_data = None;
 
-        loop {
-            let message = read_json(&mut self.socket)?;
+        let result = loop {
+            let message = match read_json(&mut self.socket) {
+                Ok(value) => value,
+                Err(error) => break Err(error),
+            };
             match message["op"].as_u64() {
                 Some(5) if message["d"]["eventType"].as_str() == Some(event_type) => {
                     if request_succeeded {
-                        return Ok(message["d"]["eventData"].clone());
+                        break Ok(message["d"]["eventData"].clone());
                     }
                     event_data = Some(message["d"]["eventData"].clone());
                 }
                 Some(7) if message["d"]["requestId"].as_str() == Some(&request_id) => {
                     let status = &message["d"]["requestStatus"];
                     if status["result"].as_bool() != Some(true) {
-                        return Err(obs_error(request_type, status));
+                        break Err(obs_error(request_type, status));
                     }
                     request_succeeded = true;
                     if let Some(event_data) = event_data {
-                        return Ok(event_data);
+                        break Ok(event_data);
                     }
                 }
                 _ => {}
             }
+        };
+
+        let _ = set_read_timeout(&mut self.socket, DEFAULT_READ_TIMEOUT);
+        result
+    }
+
+    pub fn get_record_directory(&mut self) -> Result<String, ObsError> {
+        let data = self.request("GetRecordDirectory", json!({}))?;
+        data["recordDirectory"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| ObsError::Protocol("OBS 未返回有效的录像目录。".into()))
+    }
+
+    pub fn split_record_file(&mut self) -> Result<(), ObsError> {
+        match self.request("SplitRecordFile", json!({})) {
+            Ok(_) => Ok(()),
+            Err(ObsError::Request(detail)) => Err(ObsError::Request(format!(
+                "当前 OBS 无法分割录像文件（请确认正在录制且 OBS 版本支持 SplitRecordFile）：{detail}"
+            ))),
+            Err(error) => Err(error),
         }
     }
 
@@ -166,10 +193,13 @@ impl ObsClient {
     }
 }
 
-fn set_read_timeout(socket: &mut WebSocket<MaybeTlsStream<TcpStream>>) -> Result<(), ObsError> {
+fn set_read_timeout(
+    socket: &mut WebSocket<MaybeTlsStream<TcpStream>>,
+    timeout: Duration,
+) -> Result<(), ObsError> {
     match socket.get_mut() {
         MaybeTlsStream::Plain(stream) => stream
-            .set_read_timeout(Some(READ_TIMEOUT))
+            .set_read_timeout(Some(timeout))
             .map_err(|error| ObsError::Transport(format!("无法设置 OBS 响应超时：{error}"))),
         _ => Ok(()),
     }

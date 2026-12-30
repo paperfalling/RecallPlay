@@ -1,0 +1,307 @@
+<script lang="ts">
+  import { open } from "@tauri-apps/plugin-dialog";
+  import type { AppSettings, FontScale, ThemeMode } from "../types";
+
+  interface Props {
+    settings: AppSettings;
+    theme: ThemeMode;
+    fontScale: FontScale;
+    busy: boolean;
+    onSave: (next: AppSettings) => Promise<void>;
+    onReadObsDir: () => Promise<string | null>;
+    onToggleTheme: () => void;
+    onChangeFontScale: (scale: FontScale) => void;
+  }
+
+  let {
+    settings,
+    theme,
+    fontScale,
+    busy,
+    onSave,
+    onReadObsDir,
+    onToggleTheme,
+    onChangeFontScale,
+  }: Props = $props();
+
+  let draft = $state<AppSettings>({
+    obs_host: "127.0.0.1",
+    obs_port: 4455,
+    obs_password: "",
+    replay_dir: "",
+    segments_dir: "",
+    replay_seconds: 180,
+    max_temp_replays: 5,
+    enable_replay_buffer: true,
+    enable_timeline_recording: false,
+    segment_seconds: 180,
+    retention_minutes: 60,
+    retention_max_gb: 10,
+    retention_max_segments: 60,
+    retention_locked: false,
+    poll_interval_seconds: 2,
+    theme: "light",
+    font_scale: "md",
+  });
+
+  let saveState = $state<"idle" | "saving" | "saved">("idle");
+  let lastSavedJson = "";
+  let saveTimer: number | undefined;
+
+  $effect(() => {
+    const incoming = JSON.stringify(settings);
+    if (incoming !== lastSavedJson) {
+      draft = { ...settings };
+      lastSavedJson = incoming;
+    }
+  });
+
+  function scheduleSave(immediate = false) {
+    if (saveTimer !== undefined) {
+      window.clearTimeout(saveTimer);
+      saveTimer = undefined;
+    }
+    const snapshot = { ...draft };
+    const serialized = JSON.stringify(snapshot);
+    if (serialized === lastSavedJson) return;
+
+    saveState = "saving";
+    const commit = async () => {
+      await onSave(snapshot);
+      lastSavedJson = JSON.stringify(snapshot);
+      saveState = "saved";
+    };
+
+    if (immediate) {
+      void commit();
+    } else {
+      saveTimer = window.setTimeout(() => {
+        saveTimer = undefined;
+        void commit();
+      }, 450);
+    }
+  }
+
+  async function pickDir(field: "replay_dir" | "segments_dir") {
+    const selected = await open({
+      directory: true,
+      multiple: false,
+      defaultPath: draft[field],
+    });
+    if (typeof selected === "string") {
+      draft = { ...draft, [field]: selected };
+      scheduleSave(true);
+    }
+  }
+
+  async function fillFromObs() {
+    const dir = await onReadObsDir();
+    if (dir) {
+      draft = { ...draft, segments_dir: dir };
+      scheduleSave(true);
+    }
+  }
+</script>
+
+<div class="page-header">
+  <div>
+    <h1>设置与 OBS</h1>
+  </div>
+  <span class="save-indicator">
+    {#if saveState === "saving"}
+      正在保存…
+    {:else if saveState === "saved"}
+      已自动保存
+    {:else}
+      修改自动保存
+    {/if}
+  </span>
+</div>
+
+<div class="settings-grid">
+  <section class="card settings-card">
+    <h2>OBS 连接</h2>
+    <div class="field-row">
+      <div class="field">
+        <label for="obs-host">OBS 地址</label>
+        <input
+          id="obs-host"
+          bind:value={draft.obs_host}
+          oninput={() => scheduleSave()}
+          onblur={() => scheduleSave(true)}
+        />
+      </div>
+      <div class="field">
+        <label for="obs-port">WebSocket 端口</label>
+        <input
+          id="obs-port"
+          type="number"
+          min="1"
+          max="65535"
+          bind:value={draft.obs_port}
+          oninput={() => scheduleSave()}
+          onblur={() => scheduleSave(true)}
+        />
+      </div>
+    </div>
+    <div class="field">
+      <label for="obs-pass">WebSocket 密码</label>
+      <input
+        id="obs-pass"
+        type="password"
+        autocomplete="off"
+        bind:value={draft.obs_password}
+        oninput={() => scheduleSave()}
+        onblur={() => scheduleSave(true)}
+      />
+    </div>
+    <p class="hint-text">
+      OBS 录制格式建议使用 <strong>混合 / Fragmented MP4 (.mp4)</strong>。
+    </p>
+  </section>
+
+  <section class="card settings-card">
+    <h2>内存回放</h2>
+    <div class="field">
+      <label for="replay-dir">保存目录</label>
+      <div class="input-with-btn">
+        <input
+          id="replay-dir"
+          bind:value={draft.replay_dir}
+          oninput={() => scheduleSave()}
+          onblur={() => scheduleSave(true)}
+        />
+        <button disabled={busy} onclick={() => pickDir("replay_dir")}>选择</button>
+      </div>
+    </div>
+    <div class="field-row">
+      <div class="field">
+        <label for="replay-sec">回放时长（秒）</label>
+        <input
+          id="replay-sec"
+          type="number"
+          min="15"
+          step="15"
+          bind:value={draft.replay_seconds}
+          oninput={() => scheduleSave()}
+          onblur={() => scheduleSave(true)}
+        />
+      </div>
+      <div class="field">
+        <label for="max-temp">临时文件上限（0=不限）</label>
+        <input
+          id="max-temp"
+          type="number"
+          min="0"
+          bind:value={draft.max_temp_replays}
+          oninput={() => scheduleSave()}
+          onblur={() => scheduleSave(true)}
+        />
+      </div>
+    </div>
+  </section>
+
+  <section class="card settings-card full">
+    <h2>分片时间轴</h2>
+    <div class="field-row">
+      <div class="field">
+        <label for="seg-dir">分片目录</label>
+        <div class="input-with-btn">
+          <input
+            id="seg-dir"
+            bind:value={draft.segments_dir}
+            oninput={() => scheduleSave()}
+            onblur={() => scheduleSave(true)}
+          />
+          <button disabled={busy} onclick={fillFromObs}>从 OBS 读取</button>
+          <button disabled={busy} onclick={() => pickDir("segments_dir")}>选择</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="seg-sec">OBS 分片时长（秒，用于估算总时长）</label>
+        <input
+          id="seg-sec"
+          type="number"
+          min="10"
+          step="30"
+          bind:value={draft.segment_seconds}
+          oninput={() => scheduleSave()}
+          onblur={() => scheduleSave(true)}
+        />
+      </div>
+    </div>
+    <div class="field-row-3">
+      <div class="field">
+        <label for="max-seg">分片数量上限（0=不限）</label>
+        <input
+          id="max-seg"
+          type="number"
+          min="0"
+          bind:value={draft.retention_max_segments}
+          oninput={() => scheduleSave()}
+          onblur={() => scheduleSave(true)}
+        />
+      </div>
+      <div class="field">
+        <label for="ret-min">保留时长上限（分钟，0=不限）</label>
+        <input
+          id="ret-min"
+          type="number"
+          min="0"
+          bind:value={draft.retention_minutes}
+          oninput={() => scheduleSave()}
+          onblur={() => scheduleSave(true)}
+        />
+      </div>
+      <div class="field">
+        <label for="ret-gb">保留容量上限（GB，0=不限）</label>
+        <input
+          id="ret-gb"
+          type="number"
+          min="0"
+          step="0.5"
+          bind:value={draft.retention_max_gb}
+          oninput={() => scheduleSave()}
+          onblur={() => scheduleSave(true)}
+        />
+      </div>
+    </div>
+  </section>
+
+  <section class="card settings-card full">
+    <h2>外观与刷新</h2>
+    <div class="field-row-3">
+      <div class="field">
+        <label for="theme-toggle-btn">主题</label>
+        <button id="theme-toggle-btn" onclick={onToggleTheme}>
+          {theme === "dark" ? "切换到浅色主题" : "切换到深色主题"}
+        </button>
+      </div>
+      <div class="field">
+        <label for="font-scale-select">界面字号</label>
+        <select
+          id="font-scale-select"
+          value={fontScale}
+          onchange={(e) => onChangeFontScale((e.currentTarget as HTMLSelectElement).value as FontScale)}
+        >
+          <option value="sm">小</option>
+          <option value="md">标准</option>
+          <option value="lg">大</option>
+          <option value="xl">超大</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="poll-interval">状态刷新间隔（秒，1–60）</label>
+        <input
+          id="poll-interval"
+          type="number"
+          min="1"
+          max="60"
+          bind:value={draft.poll_interval_seconds}
+          oninput={() => scheduleSave()}
+          onblur={() => scheduleSave(true)}
+        />
+      </div>
+    </div>
+  </section>
+</div>
