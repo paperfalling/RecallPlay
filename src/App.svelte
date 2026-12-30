@@ -476,6 +476,7 @@
       {:else}
         <SettingsPage
           {settings}
+          obsConnected={status.obs_status === "connected"}
           {theme}
           {fontScale}
           {busy}

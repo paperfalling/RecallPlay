@@ -235,6 +235,12 @@ fn launch_obs(ctx: State<'_, AppContext>) -> Result<CommandResult, String> {
         .settings
         .clone();
 
+    // First check if OBS WebSocket is already reachable (covers custom executable names).
+    if with_obs(ctx.inner(), true, |obs| obs.request("GetVersion", json!({}))).is_ok() {
+        let _ = refresh_obs_output_status(ctx.inner());
+        return Ok(success("OBS 已在运行并连接。"));
+    }
+
     if is_obs_process_running() {
         let version = with_obs(ctx.inner(), true, |obs| obs.request("GetVersion", json!({})))?;
         let _ = refresh_obs_output_status(ctx.inner());

@@ -4,6 +4,7 @@
 
   interface Props {
     settings: AppSettings;
+    obsConnected: boolean;
     theme: ThemeMode;
     fontScale: FontScale;
     busy: boolean;
@@ -17,6 +18,7 @@
 
   let {
     settings,
+    obsConnected,
     theme,
     fontScale,
     busy,
@@ -236,59 +238,6 @@
     </p>
   </section>
 
-  <section class="card settings-card full">
-    <h2>自动启动 OBS</h2>
-    <div class="field">
-      <label for="obs-exe">OBS 程序路径（obs64.exe，留空时自动查找）</label>
-      <div class="input-with-btn">
-        <input
-          id="obs-exe"
-          bind:value={draft.obs_exe_path}
-          placeholder="例如 C:\Program Files\obs-studio\bin\64bit\obs64.exe"
-          oninput={() => scheduleSave()}
-          onblur={() => scheduleSave(true)}
-        />
-        <button disabled={busy} onclick={autoFindObs}>自动查找</button>
-        <button disabled={busy} onclick={pickObsExe}>选择</button>
-        <button class="primary" disabled={busy} onclick={onLaunchObs}>立即启动 OBS</button>
-      </div>
-    </div>
-    <div class="switch-grid">
-      <label class="switch-item">
-        <input
-          type="checkbox"
-          bind:checked={draft.auto_launch_obs}
-          onchange={() => scheduleSave(true)}
-        />
-        <span>打开 RecallPlay 时自动启动 OBS</span>
-      </label>
-      <label class="switch-item">
-        <input
-          type="checkbox"
-          bind:checked={draft.minimize_obs_to_tray}
-          onchange={() => scheduleSave(true)}
-        />
-        <span>启动时最小化到系统托盘</span>
-      </label>
-      <label class="switch-item">
-        <input
-          type="checkbox"
-          bind:checked={draft.auto_start_replay_buffer}
-          onchange={() => scheduleSave(true)}
-        />
-        <span>启动时自动开启回放缓存</span>
-      </label>
-      <label class="switch-item">
-        <input
-          type="checkbox"
-          bind:checked={draft.auto_start_recording}
-          onchange={() => scheduleSave(true)}
-        />
-        <span>启动时自动开启分片录制</span>
-      </label>
-    </div>
-  </section>
-
   <section class="card settings-card">
     <h2>内存回放</h2>
     <div class="field">
@@ -327,6 +276,61 @@
           onblur={() => scheduleSave(true)}
         />
       </div>
+    </div>
+  </section>
+
+  <section class="card settings-card full">
+    <h2>自动启动 OBS</h2>
+    <div class="field">
+      <label for="obs-exe">OBS 程序路径（obs64.exe，留空时自动查找）</label>
+      <div class="input-with-btn">
+        <input
+          id="obs-exe"
+          bind:value={draft.obs_exe_path}
+          placeholder="例如 C:\Program Files\obs-studio\bin\64bit\obs64.exe"
+          oninput={() => scheduleSave()}
+          onblur={() => scheduleSave(true)}
+        />
+        <button disabled={busy} onclick={autoFindObs}>自动查找</button>
+        <button disabled={busy} onclick={pickObsExe}>选择</button>
+        <button class="primary" disabled={busy || obsConnected} onclick={onLaunchObs}>
+          {obsConnected ? "OBS 已运行" : "立即启动 OBS"}
+        </button>
+      </div>
+    </div>
+    <div class="switch-grid">
+      <label class="switch-item">
+        <input
+          type="checkbox"
+          bind:checked={draft.auto_launch_obs}
+          onchange={() => scheduleSave(true)}
+        />
+        <span>打开 RecallPlay 时自动启动 OBS</span>
+      </label>
+      <label class="switch-item">
+        <input
+          type="checkbox"
+          bind:checked={draft.minimize_obs_to_tray}
+          onchange={() => scheduleSave(true)}
+        />
+        <span>启动时最小化到系统托盘</span>
+      </label>
+      <label class="switch-item">
+        <input
+          type="checkbox"
+          bind:checked={draft.auto_start_replay_buffer}
+          onchange={() => scheduleSave(true)}
+        />
+        <span>启动时自动开启回放缓存</span>
+      </label>
+      <label class="switch-item">
+        <input
+          type="checkbox"
+          bind:checked={draft.auto_start_recording}
+          onchange={() => scheduleSave(true)}
+        />
+        <span>启动时自动开启分片录制</span>
+      </label>
     </div>
   </section>
 

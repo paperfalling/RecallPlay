@@ -1,6 +1,6 @@
 # RecallPlay
 
-RecallPlay 是面向游戏防漏信息场景（如《第五人格》模仿者模式）的本地桌面回放助手。OBS 负责捕获与编码，RecallPlay 负责双轨回看与自动清理。
+RecallPlay 是基于 OBS 的本地桌面即时回放与分片回看助手。OBS 负责捕获与编码，RecallPlay 负责双轨回看与自动清理。
 
 ## 双轨模型
 
