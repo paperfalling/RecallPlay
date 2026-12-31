@@ -165,6 +165,7 @@ fn save_settings(
     if shortcuts_changed {
         apply_shortcuts(&app, &settings)?;
     }
+    apply_window_theme(&app, &settings.theme);
 
     Ok(SaveSettingsResult {
         ok: true,
@@ -840,6 +841,17 @@ fn success(message: &str) -> CommandResult {
     }
 }
 
+fn apply_window_theme(app: &AppHandle, theme: &str) {
+    let target = if theme == "dark" {
+        tauri::Theme::Dark
+    } else {
+        tauri::Theme::Light
+    };
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_theme(Some(target));
+    }
+}
+
 fn apply_shortcuts(app: &AppHandle, settings: &AppSettings) -> Result<(), String> {
     let manager = app.global_shortcut();
     let _ = manager.unregister_all();
@@ -911,6 +923,7 @@ pub fn run() {
             state.settings = settings.clone();
             state.latest_replay = latest;
             drop(state);
+            apply_window_theme(app.handle(), &settings.theme);
             if let Err(error) = apply_shortcuts(app.handle(), &settings) {
                 eprintln!("{error}");
             }
