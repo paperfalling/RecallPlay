@@ -842,7 +842,7 @@ fn success(message: &str) -> CommandResult {
 }
 
 fn apply_window_theme(app: &AppHandle, theme: &str) {
-    let target = if theme == "dark" {
+    let target = if matches!(theme, "dark" | "lavender" | "forest") {
         tauri::Theme::Dark
     } else {
         tauri::Theme::Light

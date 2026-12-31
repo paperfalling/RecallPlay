@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { AppStatus, PageId, ThemeMode } from "../types";
+  import { getThemeOption, THEME_OPTIONS, type AppStatus, type PageId, type ThemeMode } from "../types";
 
   interface Props {
     activePage: PageId;
@@ -9,7 +9,7 @@
     busy: boolean;
     onNavigate: (page: PageId) => void;
     onToggleCollapse: () => void;
-    onToggleTheme: () => void;
+    onChangeTheme: (theme: ThemeMode) => void;
     onToggleLock: () => void;
   }
 
@@ -21,9 +21,17 @@
     busy,
     onNavigate,
     onToggleCollapse,
-    onToggleTheme,
+    onChangeTheme,
     onToggleLock,
   }: Props = $props();
+
+  const currentTheme = $derived(getThemeOption(theme));
+
+  function cycleTheme() {
+    const idx = THEME_OPTIONS.findIndex((item) => item.id === theme);
+    const next = THEME_OPTIONS[(idx + 1) % THEME_OPTIONS.length];
+    onChangeTheme(next.id);
+  }
 
   const obsLabel = $derived(
     status.obs_status === "connected"
@@ -161,10 +169,14 @@
 
     <button
       class="sidebar-action"
-      onclick={onToggleTheme}
-      title={theme === "dark" ? "切换到浅色主题" : "切换到深色主题"}
+      onclick={cycleTheme}
+      title={`当前主题：${currentTheme.label}（点击切换下一个）`}
     >
-      {#if theme === "dark"}
+      {#if currentTheme.isDark}
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+        </svg>
+      {:else}
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="4" />
           <line x1="12" y1="2" x2="12" y2="5" />
@@ -176,13 +188,9 @@
           <line x1="4.9" y1="19.1" x2="7.1" y2="16.9" />
           <line x1="16.9" y1="7.1" x2="19.1" y2="4.9" />
         </svg>
-      {:else}
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
-        </svg>
       {/if}
       {#if !collapsed}
-        <span>{theme === "dark" ? "浅色主题" : "深色主题"}</span>
+        <span>主题：{currentTheme.label}</span>
       {/if}
     </button>
   </div>

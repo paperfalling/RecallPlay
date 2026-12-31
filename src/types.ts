@@ -1,7 +1,32 @@
 export type ObsConnectionStatus = "disconnected" | "connected" | "error";
-export type ThemeMode = "light" | "dark";
+export type ThemeMode = "light" | "sage" | "ocean" | "dark" | "lavender" | "forest";
 export type FontScale = "sm" | "md" | "lg" | "xl";
 export type PageId = "home" | "saved" | "settings";
+
+export interface ThemeOption {
+  id: ThemeMode;
+  label: string;
+  isDark: boolean;
+  swatchBg: string;
+  swatchAccent: string;
+}
+
+export const THEME_OPTIONS: ThemeOption[] = [
+  { id: "light", label: "羊皮纸", isDark: false, swatchBg: "#faf9f5", swatchAccent: "#c96442" },
+  { id: "sage", label: "青苔", isDark: false, swatchBg: "#f3f6f2", swatchAccent: "#3f6f52" },
+  { id: "ocean", label: "海雾", isDark: false, swatchBg: "#f2f5f9", swatchAccent: "#316296" },
+  { id: "dark", label: "炭墨", isDark: true, swatchBg: "#1e1e1c", swatchAccent: "#d97757" },
+  { id: "lavender", label: "暮紫", isDark: true, swatchBg: "#1b1924", swatchAccent: "#9c85e8" },
+  { id: "forest", label: "松夜", isDark: true, swatchBg: "#151c19", swatchAccent: "#64a882" },
+];
+
+export function isValidTheme(value: string): value is ThemeMode {
+  return THEME_OPTIONS.some((item) => item.id === value);
+}
+
+export function getThemeOption(theme: ThemeMode): ThemeOption {
+  return THEME_OPTIONS.find((item) => item.id === theme) ?? THEME_OPTIONS[0];
+}
 
 export interface AppSettings {
   obs_host: string;

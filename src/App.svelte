@@ -32,8 +32,10 @@
   import SettingsPage from "./lib/SettingsPage.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
   import TimelineView from "./lib/TimelineView.svelte";
+  import TitleBar from "./lib/TitleBar.svelte";
   import {
     createDefaultSettings,
+    isValidTheme,
     type AppSettings,
     type AppStatus,
     type FontScale,
@@ -254,8 +256,7 @@
     await handleSaveSettings(settings, { silentSuccess: true });
   }
 
-  async function handleToggleTheme() {
-    const nextTheme: ThemeMode = theme === "dark" ? "light" : "dark";
+  async function handleChangeTheme(nextTheme: ThemeMode) {
     theme = nextTheme;
     settings = { ...settings, theme: nextTheme };
     await handleSaveSettings(settings, { silentSuccess: true });
@@ -386,7 +387,7 @@
       try {
         settings = await loadSettings();
         sidebarCollapsed = settings.sidebar_collapsed === true;
-        theme = settings.theme === "dark" ? "dark" : "light";
+        theme = isValidTheme(settings.theme) ? settings.theme : "light";
         if (
           settings.font_scale === "sm" ||
           settings.font_scale === "md" ||
@@ -417,18 +418,20 @@
   });
 </script>
 
-<div class="app-layout" class:sidebar-collapsed={sidebarCollapsed}>
-  <Sidebar
-    {activePage}
-    collapsed={sidebarCollapsed}
-    {theme}
-    {status}
-    {busy}
-    onNavigate={handleNavigate}
-    onToggleCollapse={handleToggleCollapse}
-    onToggleTheme={handleToggleTheme}
-    onToggleLock={handleToggleLock}
-  />
+<div class="app-shell">
+  <TitleBar />
+  <div class="app-layout" class:sidebar-collapsed={sidebarCollapsed}>
+    <Sidebar
+      {activePage}
+      collapsed={sidebarCollapsed}
+      {theme}
+      {status}
+      {busy}
+      onNavigate={handleNavigate}
+      onToggleCollapse={handleToggleCollapse}
+      onChangeTheme={handleChangeTheme}
+      onToggleLock={handleToggleLock}
+    />
 
   <main class="main-area">
     <div class="page-container" class:home-page={activePage === "home"}>
@@ -522,12 +525,13 @@
           onReadObsDir={handleReadObsDir}
           onDetectObsPath={handleDetectObsPath}
           onLaunchObs={handleLaunchObs}
-          onToggleTheme={handleToggleTheme}
+          onChangeTheme={handleChangeTheme}
           onChangeFontScale={handleChangeFontScale}
         />
       {/if}
     </div>
   </main>
+  </div>
 </div>
 
 {#if message}

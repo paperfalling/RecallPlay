@@ -2,7 +2,13 @@
   import { onDestroy } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { setShortcutsSuspended } from "../api";
-  import { createDefaultSettings, type AppSettings, type FontScale, type ThemeMode } from "../types";
+  import {
+    createDefaultSettings,
+    THEME_OPTIONS,
+    type AppSettings,
+    type FontScale,
+    type ThemeMode,
+  } from "../types";
 
   interface Props {
     settings: AppSettings;
@@ -15,7 +21,7 @@
     onReadObsDir: () => Promise<string | null>;
     onDetectObsPath: () => Promise<string | null>;
     onLaunchObs: () => void;
-    onToggleTheme: () => void;
+    onChangeTheme: (theme: ThemeMode) => void;
     onChangeFontScale: (scale: FontScale) => void;
   }
 
@@ -30,7 +36,7 @@
     onReadObsDir,
     onDetectObsPath,
     onLaunchObs,
-    onToggleTheme,
+    onChangeTheme,
     onChangeFontScale,
   }: Props = $props();
 
@@ -427,13 +433,28 @@
 
   <section class="card settings-card full">
     <h2>外观与刷新</h2>
-    <div class="field-row-3">
-      <div class="field">
-        <label for="theme-toggle-btn">主题</label>
-        <button id="theme-toggle-btn" onclick={onToggleTheme}>
-          {theme === "dark" ? "切换到浅色主题" : "切换到深色主题"}
-        </button>
+    <div class="field">
+      <span class="field-label">主题配色</span>
+      <div class="theme-picker" role="radiogroup" aria-label="选择主题配色">
+        {#each THEME_OPTIONS as item (item.id)}
+          <button
+            class="theme-chip"
+            class:active={theme === item.id}
+            role="radio"
+            aria-checked={theme === item.id}
+            onclick={() => onChangeTheme(item.id)}
+          >
+            <span
+              class="theme-swatch"
+              style={`background: ${item.swatchBg}; --swatch-accent: ${item.swatchAccent};`}
+              aria-hidden="true"
+            ></span>
+            <span>{item.label}</span>
+          </button>
+        {/each}
       </div>
+    </div>
+    <div class="field-row">
       <div class="field">
         <label for="font-scale-select">界面字号</label>
         <select

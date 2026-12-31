@@ -172,7 +172,10 @@ pub fn load(_app: &AppHandle) -> Result<AppSettings, String> {
     if !(1..=60).contains(&settings.poll_interval_seconds) {
         settings.poll_interval_seconds = 2;
     }
-    if settings.theme != "dark" && settings.theme != "light" {
+    if !matches!(
+        settings.theme.as_str(),
+        "light" | "sage" | "ocean" | "dark" | "lavender" | "forest"
+    ) {
         settings.theme = "light".into();
     }
     if !matches!(settings.font_scale.as_str(), "sm" | "md" | "lg" | "xl") {
