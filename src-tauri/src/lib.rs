@@ -598,6 +598,45 @@ fn run_retention_cleanup(ctx: State<'_, AppContext>) -> Result<CleanupResult, St
 }
 
 #[tauri::command]
+fn set_shortcuts_suspended(
+    app: AppHandle,
+    suspended: bool,
+    ctx: State<'_, AppContext>,
+) -> Result<(), String> {
+    if suspended {
+        let _ = app.global_shortcut().unregister_all();
+        Ok(())
+    } else {
+        let settings = ctx
+            .state
+            .lock()
+            .map_err(|error| error.to_string())?
+            .settings
+            .clone();
+        apply_shortcuts(&app, &settings)
+    }
+}
+
+#[tauri::command]
+fn keep_segment(path: String, ctx: State<'_, AppContext>) -> Result<KeepReplayResult, String> {
+    let (settings, recording_active) = {
+        let state = ctx.state.lock().map_err(|error| error.to_string())?;
+        (state.settings.clone(), state.recording_active.unwrap_or(false))
+    };
+    timeline::verify_segment_sealed(&settings, &path, recording_active)?;
+    let entry = replay::keep_segment_copy(&settings, &path)?;
+    {
+        let mut state = ctx.state.lock().map_err(|error| error.to_string())?;
+        state.latest_replay = replay::latest_replay(&settings).unwrap_or(Some(entry.clone()));
+    }
+    Ok(KeepReplayResult {
+        ok: true,
+        message: "已保留该分片到「已保留回放」。".into(),
+        replay: entry,
+    })
+}
+
+#[tauri::command]
 fn delete_segment(path: String, ctx: State<'_, AppContext>) -> Result<CleanupResult, String> {
     let (settings, recording_active) = {
         let state = ctx.state.lock().map_err(|error| error.to_string())?;
@@ -882,6 +921,7 @@ pub fn run() {
             load_settings,
             save_settings,
             set_retention_locked,
+            set_shortcuts_suspended,
             connect_obs,
             get_obs_record_directory,
             detect_obs_path,
@@ -897,6 +937,7 @@ pub fn run() {
             open_replay_dir,
             get_timeline,
             run_retention_cleanup,
+            keep_segment,
             delete_segment,
             delete_all_segments,
             open_segments_dir

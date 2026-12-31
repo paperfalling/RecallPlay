@@ -19,6 +19,7 @@ export interface AppSettings {
   poll_interval_seconds: number;
   theme: ThemeMode;
   font_scale: FontScale;
+  sidebar_collapsed: boolean;
   shortcut_capture_recent: string;
   shortcut_open_latest: string;
   obs_exe_path: string;
@@ -26,6 +27,34 @@ export interface AppSettings {
   minimize_obs_to_tray: boolean;
   auto_start_replay_buffer: boolean;
   auto_start_recording: boolean;
+}
+
+export function createDefaultSettings(): AppSettings {
+  return {
+    obs_host: "127.0.0.1",
+    obs_port: 4455,
+    obs_password: "",
+    replay_dir: "",
+    segments_dir: "",
+    replay_seconds: 180,
+    max_temp_replays: 5,
+    segment_seconds: 180,
+    retention_minutes: 60,
+    retention_max_gb: 10,
+    retention_max_segments: 60,
+    retention_locked: false,
+    poll_interval_seconds: 2,
+    theme: "light",
+    font_scale: "md",
+    sidebar_collapsed: false,
+    shortcut_capture_recent: "",
+    shortcut_open_latest: "",
+    obs_exe_path: "",
+    auto_launch_obs: false,
+    minimize_obs_to_tray: true,
+    auto_start_replay_buffer: true,
+    auto_start_recording: false,
+  };
 }
 
 export interface ReplayEntry {

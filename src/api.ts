@@ -27,6 +27,10 @@ export function setRetentionLocked(locked: boolean): Promise<SaveSettingsResult>
   return invoke("set_retention_locked", { locked });
 }
 
+export function setShortcutsSuspended(suspended: boolean): Promise<void> {
+  return invoke("set_shortcuts_suspended", { suspended });
+}
+
 export function connectObs(): Promise<CommandResult> {
   return invoke("connect_obs");
 }
@@ -85,6 +89,10 @@ export function getTimeline(): Promise<TimelineSnapshot> {
 
 export function runRetentionCleanup(): Promise<CleanupResult> {
   return invoke("run_retention_cleanup");
+}
+
+export function keepSegment(path: string): Promise<KeepReplayResult> {
+  return invoke("keep_segment", { path });
 }
 
 export function deleteSegment(path: string): Promise<CleanupResult> {

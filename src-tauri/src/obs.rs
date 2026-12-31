@@ -1,10 +1,14 @@
-use std::{fmt, net::TcpStream, time::Duration};
+use std::{
+    fmt,
+    net::{TcpStream, ToSocketAddrs},
+    time::Duration,
+};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use tungstenite::{connect, stream::MaybeTlsStream, Message, WebSocket};
+use tungstenite::{client, stream::MaybeTlsStream, Message, WebSocket};
 
 use crate::settings::AppSettings;
 
@@ -44,15 +48,32 @@ pub struct ObsClient {
     next_request_id: u64,
 }
 
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(3);
 const EVENT_READ_TIMEOUT: Duration = Duration::from_secs(15);
 
 impl ObsClient {
     pub fn connect(settings: &AppSettings) -> Result<Self, ObsError> {
-        let endpoint = format!("ws://{}:{}", settings.obs_host, settings.obs_port);
-        let (mut socket, _) = connect(endpoint.as_str()).map_err(|error| {
+        let host = settings.obs_host.trim();
+        let port = settings.obs_port;
+        let endpoint = format!("ws://{host}:{port}");
+        let addr = (host, port)
+            .to_socket_addrs()
+            .map_err(|error| {
+                ObsError::Transport(format!("无法解析 OBS 地址（{host}:{port}）：{error}"))
+            })?
+            .next()
+            .ok_or_else(|| ObsError::Transport(format!("无法解析 OBS 地址（{host}:{port}）")))?;
+
+        let stream = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).map_err(|error| {
             ObsError::Transport(format!("无法连接 OBS WebSocket（{endpoint}）：{error}"))
         })?;
+        let _ = stream.set_read_timeout(Some(DEFAULT_READ_TIMEOUT));
+        let _ = stream.set_write_timeout(Some(DEFAULT_READ_TIMEOUT));
+
+        let (mut socket, _) = client(endpoint.as_str(), MaybeTlsStream::Plain(stream)).map_err(
+            |error| ObsError::Transport(format!("OBS WebSocket 握手失败（{endpoint}）：{error}")),
+        )?;
 
         set_read_timeout(&mut socket, DEFAULT_READ_TIMEOUT)?;
         let hello = read_json(&mut socket)?;

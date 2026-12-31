@@ -14,6 +14,7 @@
     getObsRecordDirectory,
     getTimeline,
     keepReplay,
+    keepSegment,
     launchObs,
     listReplays,
     loadSettings,
@@ -31,16 +32,17 @@
   import SettingsPage from "./lib/SettingsPage.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
   import TimelineView from "./lib/TimelineView.svelte";
-  import type {
-    AppSettings,
-    AppStatus,
-    FontScale,
-    PageId,
-    PlayerTarget,
-    ReplayEntry,
-    ThemeMode,
-    TimelineSegment,
-    TimelineSnapshot,
+  import {
+    createDefaultSettings,
+    type AppSettings,
+    type AppStatus,
+    type FontScale,
+    type PageId,
+    type PlayerTarget,
+    type ReplayEntry,
+    type ThemeMode,
+    type TimelineSegment,
+    type TimelineSnapshot,
   } from "./types";
 
   let activePage = $state<PageId>("home");
@@ -48,6 +50,7 @@
   let theme = $state<ThemeMode>("light");
   let fontScale = $state<FontScale>("md");
   let busy = $state(false);
+  let launchingObs = $state(false);
   let message = $state("");
   let isError = $state(false);
   let toastTimer: number | undefined;
@@ -61,30 +64,7 @@
     retention_locked: false,
   });
 
-  let settings = $state<AppSettings>({
-    obs_host: "127.0.0.1",
-    obs_port: 4455,
-    obs_password: "",
-    replay_dir: "",
-    segments_dir: "",
-    replay_seconds: 180,
-    max_temp_replays: 5,
-    segment_seconds: 180,
-    retention_minutes: 60,
-    retention_max_gb: 10,
-    retention_max_segments: 60,
-    retention_locked: false,
-    poll_interval_seconds: 2,
-    theme: "light",
-    font_scale: "md",
-    shortcut_capture_recent: "",
-    shortcut_open_latest: "",
-    obs_exe_path: "",
-    auto_launch_obs: false,
-    minimize_obs_to_tray: true,
-    auto_start_replay_buffer: true,
-    auto_start_recording: false,
-  });
+  let settings = $state<AppSettings>(createDefaultSettings());
 
   let replays = $state<ReplayEntry[]>([]);
   let timeline = $state<TimelineSnapshot | null>(null);
@@ -235,6 +215,16 @@
     );
   }
 
+  async function handleKeepSegment(segment: TimelineSegment) {
+    await runAction(
+      () => keepSegment(segment.path),
+      async (result) => {
+        setFeedback(result.message);
+        await refreshReplays();
+      }
+    );
+  }
+
   async function handleDeleteSegment(segment: TimelineSegment) {
     if (!window.confirm(`永久删除分片「${segment.name}」？`)) return;
     await runAction(
@@ -257,27 +247,41 @@
     });
   }
 
+  async function handleToggleCollapse() {
+    const nextCollapsed = !sidebarCollapsed;
+    sidebarCollapsed = nextCollapsed;
+    settings = { ...settings, sidebar_collapsed: nextCollapsed };
+    await handleSaveSettings(settings, { silentSuccess: true });
+  }
+
   async function handleToggleTheme() {
     const nextTheme: ThemeMode = theme === "dark" ? "light" : "dark";
     theme = nextTheme;
     settings = { ...settings, theme: nextTheme };
-    await handleSaveSettings(settings);
+    await handleSaveSettings(settings, { silentSuccess: true });
   }
 
   async function handleChangeFontScale(scale: FontScale) {
     fontScale = scale;
     settings = { ...settings, font_scale: scale };
-    await handleSaveSettings(settings);
+    await handleSaveSettings(settings, { silentSuccess: true });
   }
 
-  async function handleSaveSettings(next: AppSettings) {
+  async function handleSaveSettings(
+    next: AppSettings,
+    options?: { silentSuccess?: boolean }
+  ): Promise<boolean> {
     try {
       const result = await saveSettings(next);
       settings = result.settings;
-      setFeedback(result.message);
+      if (!options?.silentSuccess) {
+        setFeedback(result.message);
+      }
       await Promise.all([refreshStatus(), refreshReplays(), refreshTimeline()]);
+      return true;
     } catch (error) {
       setFeedback(errorMessage(error), true);
+      return false;
     }
   }
 
@@ -322,14 +326,30 @@
   }
 
   async function handleLaunchObs() {
-    await runAction(launchObs, (res) => setFeedback(res.message));
+    if (launchingObs) return;
+    launchingObs = true;
+    try {
+      const res = await launchObs();
+      setFeedback(res.message);
+    } catch (error) {
+      setFeedback(errorMessage(error), true);
+    } finally {
+      try {
+        await refreshStatus();
+      } catch {
+        // ignore secondary poll failure
+      }
+      launchingObs = false;
+    }
   }
 
   $effect(() => {
     const seconds = Math.max(1, Math.min(60, Number(settings.poll_interval_seconds) || 2));
     const poll = window.setInterval(() => {
       void refreshStatus().catch(() => {});
-      void refreshTimeline().catch(() => {});
+      if (!document.hidden) {
+        void refreshTimeline().catch(() => {});
+      }
     }, seconds * 1000);
     return () => {
       window.clearInterval(poll);
@@ -342,7 +362,14 @@
         playerTarget = null;
       }
     };
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        void refreshStatus().catch(() => {});
+        void refreshTimeline().catch(() => {});
+      }
+    };
     window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     let unlistenShortcut: (() => void) | undefined;
     listen<string>("recallplay-shortcut", (event) => {
@@ -358,6 +385,7 @@
     void (async () => {
       try {
         settings = await loadSettings();
+        sidebarCollapsed = settings.sidebar_collapsed === true;
         theme = settings.theme === "dark" ? "dark" : "light";
         if (
           settings.font_scale === "sm" ||
@@ -369,7 +397,12 @@
         }
         await Promise.all([refreshStatus(), refreshReplays(), refreshTimeline()]);
         if (settings.auto_launch_obs && status.obs_status !== "connected") {
-          void handleLaunchObs();
+          try {
+            await connectObs();
+            await refreshStatus();
+          } catch {
+            void handleLaunchObs();
+          }
         }
       } catch (error) {
         setFeedback(errorMessage(error), true);
@@ -378,6 +411,7 @@
 
     return () => {
       window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       unlistenShortcut?.();
     };
   });
@@ -391,7 +425,7 @@
     {status}
     {busy}
     onNavigate={handleNavigate}
-    onToggleCollapse={() => (sidebarCollapsed = !sidebarCollapsed)}
+    onToggleCollapse={handleToggleCollapse}
     onToggleTheme={handleToggleTheme}
     onToggleLock={handleToggleLock}
   />
@@ -403,11 +437,13 @@
           <h1>回看工作台</h1>
           <div class="control-row home-quick-controls">
             {#if status.obs_status !== "connected"}
-              <button disabled={busy} onclick={handleLaunchObs}>启动 OBS</button>
+              <button disabled={busy || launchingObs} onclick={handleLaunchObs}>
+                {launchingObs ? "正在启动…" : "启动 OBS"}
+              </button>
             {/if}
             <button
               class={status.obs_status === "connected" ? "" : "primary"}
-              disabled={busy}
+              disabled={busy || launchingObs}
               onclick={() => runAction(connectObs, (res) => setFeedback(res.message))}
             >
               {status.obs_status === "connected" ? "已连接 OBS" : "连接 OBS"}
@@ -458,6 +494,7 @@
             onPlaySegment={handlePlaySegment}
             onSplit={() => runAction(splitRecordFile, (res) => setFeedback(res.message))}
             onCleanup={handleCleanup}
+            onKeepSegment={handleKeepSegment}
             onDeleteSegment={handleDeleteSegment}
             onDeleteAllSegments={handleDeleteAllSegments}
             onOpenFolder={() => runAction(openSegmentsDir, (res) => setFeedback(res.message))}
@@ -477,6 +514,7 @@
         <SettingsPage
           {settings}
           obsConnected={status.obs_status === "connected"}
+          {launchingObs}
           {theme}
           {fontScale}
           {busy}

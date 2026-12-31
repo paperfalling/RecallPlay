@@ -190,6 +190,36 @@ fn prune_raw(
     Ok(deleted)
 }
 
+pub fn verify_segment_sealed(
+    settings: &AppSettings,
+    path_str: &str,
+    recording_active: bool,
+) -> Result<(), String> {
+    let root = settings.segments_path()?;
+    if !root.is_dir() {
+        return Err("分片录像目录不存在。".into());
+    }
+    let canonical_root =
+        fs::canonicalize(&root).map_err(|error| format!("无法访问分片录像目录：{error}"))?;
+    let target = fs::canonicalize(PathBuf::from(path_str))
+        .map_err(|error| format!("未找到该分片：{error}"))?;
+    if !target.starts_with(&canonical_root) || !target.is_file() {
+        return Err("拒绝操作分片录像目录之外的文件。".into());
+    }
+
+    let raw = scan_segments(settings, recording_active)?;
+    if let Some(item) = raw.iter().find(|seg| {
+        fs::canonicalize(&seg.path)
+            .map(|p| p == target)
+            .unwrap_or(false)
+    }) {
+        if item.in_progress {
+            return Err("该分片仍在写入中，请等写入完成后再保留。".into());
+        }
+    }
+    Ok(())
+}
+
 pub fn delete_segment(
     settings: &AppSettings,
     path_str: &str,

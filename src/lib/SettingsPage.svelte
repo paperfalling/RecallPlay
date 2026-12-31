@@ -1,14 +1,17 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
-  import type { AppSettings, FontScale, ThemeMode } from "../types";
+  import { setShortcutsSuspended } from "../api";
+  import { createDefaultSettings, type AppSettings, type FontScale, type ThemeMode } from "../types";
 
   interface Props {
     settings: AppSettings;
     obsConnected: boolean;
+    launchingObs: boolean;
     theme: ThemeMode;
     fontScale: FontScale;
     busy: boolean;
-    onSave: (next: AppSettings) => Promise<void>;
+    onSave: (next: AppSettings, options?: { silentSuccess?: boolean }) => Promise<boolean>;
     onReadObsDir: () => Promise<string | null>;
     onDetectObsPath: () => Promise<string | null>;
     onLaunchObs: () => void;
@@ -19,6 +22,7 @@
   let {
     settings,
     obsConnected,
+    launchingObs,
     theme,
     fontScale,
     busy,
@@ -30,35 +34,42 @@
     onChangeFontScale,
   }: Props = $props();
 
-  let draft = $state<AppSettings>({
-    obs_host: "127.0.0.1",
-    obs_port: 4455,
-    obs_password: "",
-    replay_dir: "",
-    segments_dir: "",
-    replay_seconds: 180,
-    max_temp_replays: 5,
-    segment_seconds: 180,
-    retention_minutes: 60,
-    retention_max_gb: 10,
-    retention_max_segments: 60,
-    retention_locked: false,
-    poll_interval_seconds: 2,
-    theme: "light",
-    font_scale: "md",
-    shortcut_capture_recent: "",
-    shortcut_open_latest: "",
-    obs_exe_path: "",
-    auto_launch_obs: false,
-    minimize_obs_to_tray: true,
-    auto_start_replay_buffer: true,
-    auto_start_recording: false,
-  });
+  let draft = $state<AppSettings>(createDefaultSettings());
 
-  let saveState = $state<"idle" | "saving" | "saved">("idle");
+  let saveState = $state<"idle" | "saving" | "saved" | "error">("idle");
   let recordingShortcut = $state<"shortcut_capture_recent" | "shortcut_open_latest" | null>(null);
   let lastSavedJson = "";
   let saveTimer: number | undefined;
+  let shortcutsSuspended = false;
+
+  function beginShortcutCapture(field: "shortcut_capture_recent" | "shortcut_open_latest") {
+    recordingShortcut = field;
+    if (!shortcutsSuspended) {
+      shortcutsSuspended = true;
+      void setShortcutsSuspended(true).catch(() => {});
+    }
+  }
+
+  function endShortcutCapture(field?: "shortcut_capture_recent" | "shortcut_open_latest") {
+    if (!field || recordingShortcut === field) {
+      recordingShortcut = null;
+    }
+    if (shortcutsSuspended) {
+      shortcutsSuspended = false;
+      void setShortcutsSuspended(false).catch(() => {});
+    }
+  }
+
+  onDestroy(() => {
+    if (saveTimer !== undefined) {
+      window.clearTimeout(saveTimer);
+      saveTimer = undefined;
+    }
+    if (shortcutsSuspended) {
+      shortcutsSuspended = false;
+      void setShortcutsSuspended(false).catch(() => {});
+    }
+  });
 
   function formatShortcutFromEvent(event: KeyboardEvent): string | null {
     if (["Control", "Shift", "Alt", "Meta"].includes(event.key)) return null;
@@ -83,25 +94,25 @@
     event.preventDefault();
     event.stopPropagation();
     if (event.key === "Escape") {
-      recordingShortcut = null;
+      endShortcutCapture(field);
       return;
     }
     if (event.key === "Backspace" || event.key === "Delete") {
       draft = { ...draft, [field]: "" };
-      recordingShortcut = null;
+      endShortcutCapture(field);
       scheduleSave(true);
       return;
     }
     const combo = formatShortcutFromEvent(event);
     if (!combo) return;
     draft = { ...draft, [field]: combo };
-    recordingShortcut = null;
+    endShortcutCapture(field);
     scheduleSave(true);
   }
 
   function clearShortcut(field: "shortcut_capture_recent" | "shortcut_open_latest") {
     draft = { ...draft, [field]: "" };
-    if (recordingShortcut === field) recordingShortcut = null;
+    if (recordingShortcut === field) endShortcutCapture(field);
     scheduleSave(true);
   }
 
@@ -124,9 +135,13 @@
 
     saveState = "saving";
     const commit = async () => {
-      await onSave(snapshot);
-      lastSavedJson = JSON.stringify(snapshot);
-      saveState = "saved";
+      const ok = await onSave(snapshot, { silentSuccess: true });
+      if (ok) {
+        lastSavedJson = JSON.stringify(snapshot);
+        saveState = "saved";
+      } else {
+        saveState = "error";
+      }
     };
 
     if (immediate) {
@@ -136,6 +151,12 @@
         saveTimer = undefined;
         void commit();
       }, 450);
+    }
+  }
+
+  function handleRetentionKeydown(event: KeyboardEvent) {
+    if (event.key === "Enter") {
+      (event.currentTarget as HTMLInputElement).blur();
     }
   }
 
@@ -190,6 +211,8 @@
       正在保存…
     {:else if saveState === "saved"}
       已自动保存
+    {:else if saveState === "error"}
+      保存失败
     {:else}
       修改自动保存
     {/if}
@@ -293,8 +316,8 @@
         />
         <button disabled={busy} onclick={autoFindObs}>自动查找</button>
         <button disabled={busy} onclick={pickObsExe}>选择</button>
-        <button class="primary" disabled={busy || obsConnected} onclick={onLaunchObs}>
-          {obsConnected ? "OBS 已运行" : "立即启动 OBS"}
+        <button class="primary" disabled={busy || obsConnected || launchingObs} onclick={onLaunchObs}>
+          {obsConnected ? "OBS 已运行" : launchingObs ? "正在启动…" : "立即启动 OBS"}
         </button>
       </div>
     </div>
@@ -371,7 +394,7 @@
           type="number"
           min="0"
           bind:value={draft.retention_max_segments}
-          oninput={() => scheduleSave()}
+          onkeydown={handleRetentionKeydown}
           onblur={() => scheduleSave(true)}
         />
       </div>
@@ -382,7 +405,7 @@
           type="number"
           min="0"
           bind:value={draft.retention_minutes}
-          oninput={() => scheduleSave()}
+          onkeydown={handleRetentionKeydown}
           onblur={() => scheduleSave(true)}
         />
       </div>
@@ -394,11 +417,12 @@
           min="0"
           step="0.5"
           bind:value={draft.retention_max_gb}
-          oninput={() => scheduleSave()}
+          onkeydown={handleRetentionKeydown}
           onblur={() => scheduleSave(true)}
         />
       </div>
     </div>
+    <p class="hint-text">保留上限在输入框失焦或按回车后保存，避免输入途中误删旧分片。</p>
   </section>
 
   <section class="card settings-card full">
@@ -450,10 +474,8 @@
             value={recordingShortcut === "shortcut_capture_recent"
               ? "请按下快捷键…"
               : draft.shortcut_capture_recent || "未绑定"}
-            onfocus={() => (recordingShortcut = "shortcut_capture_recent")}
-            onblur={() => {
-              if (recordingShortcut === "shortcut_capture_recent") recordingShortcut = null;
-            }}
+            onfocus={() => beginShortcutCapture("shortcut_capture_recent")}
+            onblur={() => endShortcutCapture("shortcut_capture_recent")}
             onkeydown={(e) => handleShortcutKeydown(e, "shortcut_capture_recent")}
           />
           <button
@@ -474,10 +496,8 @@
             value={recordingShortcut === "shortcut_open_latest"
               ? "请按下快捷键…"
               : draft.shortcut_open_latest || "未绑定"}
-            onfocus={() => (recordingShortcut = "shortcut_open_latest")}
-            onblur={() => {
-              if (recordingShortcut === "shortcut_open_latest") recordingShortcut = null;
-            }}
+            onfocus={() => beginShortcutCapture("shortcut_open_latest")}
+            onblur={() => endShortcutCapture("shortcut_open_latest")}
             onkeydown={(e) => handleShortcutKeydown(e, "shortcut_open_latest")}
           />
           <button

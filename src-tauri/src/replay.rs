@@ -101,6 +101,27 @@ pub fn keep_replay(settings: &AppSettings, path_str: &str) -> Result<ReplayEntry
     build_entry(&target, true)
 }
 
+pub fn keep_segment_copy(settings: &AppSettings, path_str: &str) -> Result<ReplayEntry, String> {
+    let segments_root = ensure_canonical_dir(&settings.segments_path()?, "分片录像目录")?;
+    let source = fs::canonicalize(PathBuf::from(path_str))
+        .map_err(|error| format!("未找到要保留的分片文件：{error}"))?;
+    if !source.starts_with(&segments_root) || !source.is_file() {
+        return Err("拒绝操作分片录像目录之外的文件。".into());
+    }
+
+    let saved_dir = settings.replay_path()?.join("saved");
+    fs::create_dir_all(&saved_dir).map_err(|error| format!("无法创建已保留目录：{error}"))?;
+    let saved_dir = fs::canonicalize(&saved_dir).map_err(|error| error.to_string())?;
+
+    let filename = source
+        .file_name()
+        .ok_or("无效的分片文件名。")?
+        .to_os_string();
+    let target = next_available_file(saved_dir.join(filename));
+    copy_file_atomic(&source, &target).map_err(|error| format!("保留分片失败：{error}"))?;
+    build_entry(&target, true)
+}
+
 pub fn delete_replay(settings: &AppSettings, path_str: &str) -> Result<(), String> {
     let root = ensure_canonical_dir(&settings.replay_path()?, "回放保存目录")?;
     let target = fs::canonicalize(PathBuf::from(path_str))
@@ -339,14 +360,19 @@ fn move_file_once(source: &Path, target: &Path) -> io::Result<()> {
 }
 
 fn copy_across_volumes(source: &Path, target: &Path) -> io::Result<()> {
+    copy_file_atomic(source, target)?;
+    if let Err(error) = fs::remove_file(source) {
+        let _ = fs::remove_file(target);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn copy_file_atomic(source: &Path, target: &Path) -> io::Result<()> {
     let temporary = temporary_target(target)?;
     fs::copy(source, &temporary)?;
     if let Err(error) = fs::rename(&temporary, target) {
         let _ = fs::remove_file(&temporary);
-        return Err(error);
-    }
-    if let Err(error) = fs::remove_file(source) {
-        let _ = fs::remove_file(target);
         return Err(error);
     }
     Ok(())
@@ -476,5 +502,26 @@ mod tests {
         assert_eq!(deleted, 1);
         assert!(saved_file.exists());
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn keep_segment_copy_preserves_source_and_creates_saved_entry() {
+        let replay_root = temp_root("keep-seg-replays");
+        let segments_root = temp_root("keep-seg-source");
+        let seg_file = segments_root.join("seg_001.mp4");
+        fs::write(&seg_file, b"segment-data").unwrap();
+
+        let settings = AppSettings {
+            replay_dir: replay_root.to_string_lossy().into_owned(),
+            segments_dir: segments_root.to_string_lossy().into_owned(),
+            ..AppSettings::default()
+        };
+        let entry = keep_segment_copy(&settings, &seg_file.to_string_lossy()).unwrap();
+        assert!(entry.saved);
+        assert!(seg_file.exists());
+        assert!(PathBuf::from(&entry.path).is_file());
+        assert_eq!(fs::read(&entry.path).unwrap(), b"segment-data");
+        let _ = fs::remove_dir_all(replay_root);
+        let _ = fs::remove_dir_all(segments_root);
     }
 }

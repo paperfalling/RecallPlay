@@ -9,6 +9,7 @@
     onPlaySegment: (segment: TimelineSegment) => void;
     onSplit: () => void;
     onCleanup: () => void;
+    onKeepSegment: (segment: TimelineSegment) => void;
     onDeleteSegment: (segment: TimelineSegment) => void;
     onDeleteAllSegments: () => void;
     onOpenFolder: () => void;
@@ -21,6 +22,7 @@
     onPlaySegment,
     onSplit,
     onCleanup,
+    onKeepSegment,
     onDeleteSegment,
     onDeleteAllSegments,
     onOpenFolder,
@@ -141,6 +143,16 @@
       }}
     >
       播放此分片
+    </button>
+    <button
+      role="menuitem"
+      disabled={busy || menuSegment.in_progress}
+      onclick={() => {
+        if (menuSegment) onKeepSegment(menuSegment);
+        closeMenu();
+      }}
+    >
+      {menuSegment.in_progress ? "录制中暂不可保留" : "保留此分片"}
     </button>
     <button
       role="menuitem"
