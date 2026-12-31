@@ -165,6 +165,7 @@ fn save_settings(
     if shortcuts_changed {
         apply_shortcuts(&app, &settings)?;
     }
+    ensure_data_dirs(&settings);
     apply_window_theme(&app, &settings.theme);
 
     Ok(SaveSettingsResult {
@@ -841,6 +842,16 @@ fn success(message: &str) -> CommandResult {
     }
 }
 
+fn ensure_data_dirs(settings: &AppSettings) {
+    if let Ok(replay_root) = settings.replay_path() {
+        let _ = fs::create_dir_all(replay_root.join("temp"));
+        let _ = fs::create_dir_all(replay_root.join("saved"));
+    }
+    if let Ok(segments_root) = settings.segments_path() {
+        let _ = fs::create_dir_all(segments_root);
+    }
+}
+
 fn apply_window_theme(app: &AppHandle, theme: &str) {
     let target = if matches!(theme, "dark" | "lavender" | "forest") {
         tauri::Theme::Dark
@@ -923,6 +934,7 @@ pub fn run() {
             state.settings = settings.clone();
             state.latest_replay = latest;
             drop(state);
+            ensure_data_dirs(&settings);
             apply_window_theme(app.handle(), &settings.theme);
             if let Err(error) = apply_shortcuts(app.handle(), &settings) {
                 eprintln!("{error}");
